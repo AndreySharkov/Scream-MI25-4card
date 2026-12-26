@@ -408,6 +408,39 @@ inline void repack_q6_k_halves(Tensor& t, std::vector<uint8_t>& out) {
     t.offset = 0;
 }
 
+// Q5_K (d, dmin, scales[12], qh[32], qs[128]: 176 bytes a 256 values) as two halves of 128 values, 92 bytes each:
+// [qs 64 | qh 16 | sc 4 | mn 4 | d 2 | dmin 2]. Lossless: the same quants and scales (each sub-block's 6-bit scale and min as a
+// byte, the half's 4 bits of every qh byte packed two original bytes to a byte: bits 0-3 of qh[l] chunks 0 and 1, bits 4-7 chunks
+// 2 and 3). Lets a card's 128-column slice of a Q5_K down expert (FF 512, 4 cards) start on a block boundary (conv::repack_q6_k_halves
+// is the same for Q6_K; gguf.cpp reads Qwen4-35B's Q5_K down experts this way when FNX_NCARD >= 4)
+inline void repack_q5_k_halves(Tensor& t, std::vector<uint8_t>& out) {
+    if (t.ne[0] % 256) throw std::runtime_error(t.name + ": rows are not a whole number of Q5_K blocks");
+    const size_t nb = t.nbytes / 176;
+    out.resize(nb * 184);
+    for (size_t b = 0; b < nb; ++b) {
+        const uint8_t* in = t.data + b * 176;
+        for (int h = 0; h < 2; ++h) {
+            uint8_t* o = out.data() + b * 184 + (size_t) h * 92;
+            std::memcpy(o, in + 48 + 64 * h, 64);   // qs: chunks 2h and 2h + 1 (32 bytes each)
+            for (int i = 0; i < 16; ++i)            // qh: the half's 4 bits of qh[2i] (low nibble) and qh[2i + 1] (high nibble)
+                o[64 + i] = (uint8_t) (((in[16 + 2 * i] >> (4 * h)) & 0xF) | (((in[16 + 2 * i + 1] >> (4 * h)) & 0xF) << 4));
+            for (int j = 0; j < 4; ++j) {           // sub-block 4h + j's 6-bit scale and min, as bytes
+                uint8_t sc, mn;
+                scale_min_k4(4 * h + j, in + 4, sc, mn);
+                o[80 + j] = sc;
+                o[84 + j] = mn;
+            }
+            std::memcpy(o + 88, in, 2);     // d
+            std::memcpy(o + 90, in + 2, 2); // dmin
+        }
+    }
+    t.type = T_Q5_KH;
+    t.data = out.data();
+    t.nbytes = out.size();
+    t.shard = -1;
+    t.offset = 0;
+}
+
 // Strata's Q2_0 (64 values in 18 bytes: f16 d, two bits per value, value j in byte j / 4 at bit 2 (j % 4), meaning (code - 1) * d) as two
 // Q4_0 blocks (32 values in 18 bytes: f16 d, nibble i of the low half = value i, of the high half = value i + 16, meaning (nibble - 8) * d).
 // Lossless: nibble = code + 7 gives (code + 7 - 8) * d, the same product. The engine's Q4_0 kernels then read it (the draft layer's

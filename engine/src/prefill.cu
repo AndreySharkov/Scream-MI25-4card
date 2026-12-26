@@ -1432,6 +1432,7 @@ void Engine::prefill_alloc() {
         p.ring.next_in = n.ring.in;
         p.ring.next_ag = n.ring.ag;
         p.ring.next_flags = n.ring.flags;
+        for (int d = 0; d < NCARD; ++d) p.ring.peer_in[d] = pf_[d]->ring.in;   // the one-hop sum reads every card's mailbox
         PfRing& r = p.ring_ce;
         for (int k = 0; k < 2; ++k) {
             for (int h = 0; h < NCARD - 1; ++h) r.nin[h][k] = n.ring_ce.in[h][k];

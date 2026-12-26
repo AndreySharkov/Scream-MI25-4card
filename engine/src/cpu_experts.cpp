@@ -180,6 +180,22 @@ void ref_q6_kh(const uint8_t* s, int n, float* y) {
         }
     }
 }
+// a Q5_K half block (T_Q5_KH; gguf.cpp, conv::repack_q5_k_halves: Qwen4-35B-A3B's down experts of layers 0-15 as four cards
+// hold them): 128 values in 92 bytes, qs[64] qh[16] sc[4] mn[4] d dmin, read as ref_q5_k reads a half of its block (the same values)
+void ref_q5_kh(const uint8_t* s, int n, float* y) {
+    for (int b = 0; b < n / 128; ++b, s += 92, y += 128) {
+        const float d = half_f(rd16(s + 88)), mn = half_f(rd16(s + 90));
+        for (int ib = 0; ib < 4; ++ib) {
+            const float d1 = d * (float) s[80 + ib], m1 = mn * (float) s[84 + ib];
+            const uint8_t* qs = s + 32 * (ib >> 1);   // chunk ib >> 1, low nibbles (ib & 1 == 0) or high
+            for (int l = 0; l < 32; ++l) {
+                const int q5 = (qs[l] >> (4 * (ib & 1))) & 15;
+                const int hb = (s[64 + l / 2] >> (4 * (l & 1) + ib)) & 1;
+                y[ib * 32 + l] = d1 * (float) (q5 + (hb << 4)) - m1;
+            }
+        }
+    }
+}
 void ref_iq4_nl(const uint8_t* s, int n, float* y) {
     for (int b = 0; b < n / 32; ++b, s += 18, y += 32) {
         const float d = half_f(rd16(s));
@@ -328,6 +344,7 @@ size_t row_bytes(uint32_t type, int n) {
         case T_Q5_K: return n % 256 ? 0 : (size_t) n / 256 * 176;
         case T_Q6_K: return n % 256 ? 0 : (size_t) n / 256 * 210;
         case T_Q6_KH: return n % 128 ? 0 : (size_t) n / 128 * 106;
+        case T_Q5_KH: return n % 128 ? 0 : (size_t) n / 128 * 92;
         default: return 0;
     }
 }
@@ -343,6 +360,7 @@ const char* type_name(uint32_t type) {
         case T_Q5_K: return "Q5_K";
         case T_Q6_K: return "Q6_K";
         case T_Q6_KH: return "Q6_K (half blocks)";
+        case T_Q5_KH: return "Q5_K (half blocks)";
         default: return "?";
     }
 }
@@ -358,6 +376,7 @@ void decode_row_ref(uint32_t type, const uint8_t* src, int n, float* dst) {
         case T_Q5_K: ref_q5_k(src, n, dst); break;
         case T_Q6_K: ref_q6_k(src, n, dst); break;
         case T_Q6_KH: ref_q6_kh(src, n, dst); break;
+        case T_Q5_KH: ref_q5_kh(src, n, dst); break;
         default: break;
     }
 }

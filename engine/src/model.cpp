@@ -1547,7 +1547,7 @@ Mtp::~Mtp() { free_mtp_cards(cards); }
 // the cards (the app's rule, strata_control/split_engine.py, refuses it earlier; this is the same check for a start that skipped the rule). The
 // server then starts the normal layer split. Q2_0 is not listed: the Gguf has already repacked it to Q4_0.
 static void check_supported(const Gguf& g) {
-    const uint32_t ok[] = {T_Q4_K, T_Q5_K, T_Q6_KH, T_Q5_1, T_Q8_0, T_Q4_0, T_IQ4_NL, T_IQ4_XS, T_IQ3_S, T_IQ3_XXS, T_IQ2_S, T_IQ2_XXS, T_IQ1_M,
+    const uint32_t ok[] = {T_Q4_K, T_Q5_K, T_Q6_KH, T_Q5_KH, T_Q5_1, T_Q8_0, T_Q4_0, T_IQ4_NL, T_IQ4_XS, T_IQ3_S, T_IQ3_XXS, T_IQ2_S, T_IQ2_XXS, T_IQ1_M,
                            T_NVFP4};   // NVFP4: Edge0's latent experts (edge0_patch.py)
     for (const auto& kv : g.tensors()) {
         const std::string& n = kv.first;
@@ -1774,8 +1774,12 @@ Model::Model(const std::string& path, Load how, Store* store, const std::string*
             }
         });
     for (auto& t : th) t.join();
-    for (int c = 0; c < NCARD; ++c)
-        if (!errs[c].empty()) throw std::runtime_error("card " + std::to_string(c) + ": " + errs[c]);
+    {
+        std::string all;
+        for (int c = 0; c < NCARD; ++c)
+            if (!errs[c].empty()) all += "card " + std::to_string(c) + ": " + errs[c] + "; ";
+        if (!all.empty()) throw std::runtime_error(all);
+    }
     // the disk rate only when the disk gave nearly all of it (tools/lab.sh estimates its next cold loads from it)
     const double disk = st.disk_bytes() / 1e9, cache = st.cache_bytes() / 1e9;
     char rate[64] = "";

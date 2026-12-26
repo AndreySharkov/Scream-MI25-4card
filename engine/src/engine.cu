@@ -1959,7 +1959,7 @@ void Engine::ffn_half(int T, int call, CardBuf& b, const CardW& w, const LayerW&
     static const int sh_in_max_t = (int) env_int("FNX_SH_IN_MAX_T", MAXT);
     const bool sh_in2 = sh_in_v == 2 && T <= sh_in_max_t && !sh_in && L.sh_gu.s.q && L.sh_down.s.q && ffs % 32 == 0 && ffs <= SH_MAXF && ffs <= 512 && b.xh16 && !lat &&
                         !cache_live() && !(prefetch_ && T >= prefetch_min_t_) &&
-                        (L.gu_e.type == T_Q4_K || L.gu_e.type == T_Q5_K || L.gu_e.type == T_Q6_KH || L.gu_e.type == T_Q5_1 || L.gu_e.type == T_Q8_0 ||
+                        (L.gu_e.type == T_Q4_K || L.gu_e.type == T_Q5_K || L.gu_e.type == T_Q6_KH || L.gu_e.type == T_Q5_KH || L.gu_e.type == T_Q5_1 || L.gu_e.type == T_Q8_0 ||
                          L.gu_e.type == T_Q4_0);
     // FNX_RR_ORDER (idea 60): 0 the branch launched before the router; 1 forked before it but launched after it (the router's
     // blocks get the SMs first); 2 forked after the router's end

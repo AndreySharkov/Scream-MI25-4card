@@ -153,9 +153,10 @@ template <> struct RunWords<29> { static constexpr int n = 3; };   // IQ1_M: the
 template <> struct RunWords<12> { static constexpr int n = 10; };   // Q4_K
 template <> struct RunWords<13> { static constexpr int n = 10; };   // Q5_K
 template <> struct RunWords<46> { static constexpr int n = 10; };   // Q6_K half block (Qwen4-35B): [0..7] the run's 32 values one a byte (q, 0..63), [8] d, [9] its two scales
+template <> struct RunWords<47> { static constexpr int n = 10; };   // Q5_K half block: [0..7] the run's 32 values one a byte (q, 0..31), [8] d | dmin << 16, [9] sc | mn << 8
 template <> struct RunWords<7> { static constexpr int n = 9; };     // Q5_1
 template <> struct RunWords<8> { static constexpr int n = 9; };     // Q8_0
-template <int TY> inline constexpr bool kQX = TY == 12 || TY == 13 || TY == 46 || TY == 7 || TY == 8;
+template <int TY> inline constexpr bool kQX = TY == 12 || TY == 13 || TY == 46 || TY == 47 || TY == 7 || TY == 8;
 #define P100_U32(p, off) (P100_U16(p, off) | (P100_U16(p, (off) + 2) << 16))
 // bit b of the low nibble of x to bit 4 of byte b
 __device__ __forceinline__ uint32_t kq_spread4(uint32_t x) { return ((x & 1u) << 4) | ((x & 2u) << 11) | ((x & 4u) << 18) | ((x & 8u) << 25); }
@@ -184,6 +185,16 @@ __device__ __forceinline__ void kq_words(const uint8_t* x, const int ib, uint32_
             w[k] = ((P100_U32(x, ql + 4 * k) >> nsh) & 0x0F0F0F0Fu) | (((P100_U32(x, 64 + 4 * k) >> hsh) & 0x03030303u) << 4);
         w[8] = P100_U16(x, 104);
         w[9] = P100_U16(x, 96 + 2 * ib);   // int8 scales of values 0-15 (low byte) and 16-31
+    } else if constexpr (TY == 47) {   // Q5_K half block [qs 64 | qh 16 | sc 4 | mn 4 | d 2 | dmin 2]: run ib = sub-block ib (4 a half)
+        const int c = ib >> 1, sh = 4 * (ib & 1);
+#pragma unroll
+        for (int k = 0; k < 8; ++k) {
+            const uint32_t hb = (P100_U16(x, 64 + 2 * k) >> ib) & 0x1111u;   // the 5th bit of l = 4k .. 4k + 3, a nibble each
+            w[k] = ((P100_U32(x, 32 * c + 4 * k) >> sh) & 0x0F0F0F0Fu) | ((hb & 1u) << 4) | ((hb & 0x10u) << 8) |
+                   ((hb & 0x100u) << 12) | ((hb & 0x1000u) << 16);
+        }
+        w[8] = P100_U32(x, 88);                      // d | dmin << 16
+        w[9] = uint32_t(x[80 + ib]) | (uint32_t(x[84 + ib]) << 8);   // sc | mn << 8
     } else if constexpr (TY == 7) {
         const uint32_t qh = P100_U32(x, 4);
 #pragma unroll
@@ -205,7 +216,7 @@ __device__ __forceinline__ half2 kq_h2(uint32_t w, uint32_t sel) {
 }
 template <int TY>
 __device__ __forceinline__ void kq_finish(const uint32_t (&w)[RunWords<TY>::n], uint4* __restrict__ out) {
-    if constexpr (TY == 12 || TY == 13) {   // d sc q - dmin m
+    if constexpr (TY == 12 || TY == 13 || TY == 47) {   // d sc q - dmin m (Q5_K half block: the same words as Q5_K)
         const half2 a = dup_f(h2f(uint16_t(w[8])) * float(w[9] & 255u)), b = dup_f(-h2f(uint16_t(w[8] >> 16)) * float(w[9] >> 8));
 #pragma unroll
         for (int j = 0; j < 4; ++j)
@@ -245,6 +256,8 @@ __device__ __forceinline__ void run_load(const uint8_t* __restrict__ row, const 
         kq_words<TY>(row + (run >> 3) * (TY == 12 ? 144 : 176), run & 7, w);
     } else if constexpr (TY == 46) {   // Q6_K half blocks: 4 runs each
         kq_words<TY>(row + (run >> 2) * 106, run & 3, w);
+    } else if constexpr (TY == 47) {   // Q5_K half blocks: 4 runs each, 92 bytes a half
+        kq_words<TY>(row + (run >> 2) * 92, run & 3, w);
     } else if constexpr (TY == 7 || TY == 8) {
         kq_words<TY>(row + run * (TY == 7 ? 24 : 34), 0, w);
     } else if constexpr (TY == 18) {   // IQ3_XXS
@@ -481,15 +494,17 @@ __global__ void gemm_kernel(Args a) {
 // ---- gemm4: a lane owns a row.  A warp reading 2-byte fields of 32 different rows fetches a cache line for each: 47 times the traffic of the
 // weights, which on the card's L2 costs as much as the products.  So a lane first reads its row's next IQ block with aligned 16-byte loads into
 // shared memory (the bytes in flight, one round trip) and decodes from there.
-template <int TY> inline constexpr int kSU = TY == 12 ? 10 : TY == 13 ? 12 : TY == 46 ? 8 : TY == 7 ? 7 : TY == 8 ? 10 : TY == 23 ? 10 : TY == 18 || TY == 21 ? 8 : TY == 22 ? 7 : TY == 20 || TY == 2 || TY == 40 ? 6 : TY == 16 || TY == 29 ? 5 : 4;
-template <int TY> inline constexpr int kRunsGr = TY == 20 || TY == 2 || TY == 42 || TY == 7 || TY == 8 || TY == 40 || TY == 46 ? 4 : 8;
-template <int TY> inline constexpr int kGrBytes = TY == 12 ? 144 : TY == 13 ? 176 : TY == 46 ? 106 : TY == 7 ? 96 : TY == 8 ? 136 : TY == 18 ? 98 : TY == 21 ? 110 : TY == 22 ? 82 : TY == 23 ? 136 : TY == 20 || TY == 2 || TY == 40 ? 72 : TY == 16 ? 66 : TY == 29 ? 56 : 36;
+template <int TY> inline constexpr int kSU = TY == 12 ? 10 : TY == 13 ? 12 : TY == 46 ? 8 : TY == 47 ? 7 : TY == 7 ? 7 : TY == 8 ? 10 : TY == 23 ? 10 : TY == 18 || TY == 21 ? 8 : TY == 22 ? 7 : TY == 20 || TY == 2 || TY == 40 ? 6 : TY == 16 || TY == 29 ? 5 : 4;
+template <int TY> inline constexpr int kRunsGr = TY == 20 || TY == 2 || TY == 42 || TY == 7 || TY == 8 || TY == 40 || TY == 46 || TY == 47 ? 4 : 8;
+template <int TY> inline constexpr int kGrBytes = TY == 12 ? 144 : TY == 13 ? 176 : TY == 46 ? 106 : TY == 47 ? 92 : TY == 7 ? 96 : TY == 8 ? 136 : TY == 18 ? 98 : TY == 21 ? 110 : TY == 22 ? 82 : TY == 23 ? 136 : TY == 20 || TY == 2 || TY == 40 ? 72 : TY == 16 ? 66 : TY == 29 ? 56 : 36;
 
 template <int TY>
 __device__ __forceinline__ void run_load_s(const uint8_t* p, const int run, uint32_t (&w)[RunWords<TY>::n]) {
     if constexpr (TY == 12 || TY == 13) {   // q4x_patch.py: a group is one super-block
         kq_words<TY>(p, run & 7, w);
     } else if constexpr (TY == 46) {   // a Q6_K half block
+        kq_words<TY>(p, run & 3, w);
+    } else if constexpr (TY == 47) {   // a Q5_K half block
         kq_words<TY>(p, run & 3, w);
     } else if constexpr (TY == 7 || TY == 8) {   // four blocks
         kq_words<TY>(p + (run & 3) * (TY == 7 ? 24 : 34), 0, w);
@@ -572,6 +587,7 @@ template <> struct TabU<29> { static constexpr int n = 8; };     // IQ1_M: its 6
 template <> struct TabU<12> { static constexpr int n = 0; };
 template <> struct TabU<13> { static constexpr int n = 0; };
 template <> struct TabU<46> { static constexpr int n = 0; };
+template <> struct TabU<47> { static constexpr int n = 0; };
 template <> struct TabU<7> { static constexpr int n = 0; };
 template <> struct TabU<8> { static constexpr int n = 0; };
 

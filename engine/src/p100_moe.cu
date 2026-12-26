@@ -583,9 +583,10 @@ void jobv_launch(const JobArgs& a, int njobs_cap, int mode, cudaStream_t s) {
 // (256 columns a card, what those tiles were made for) and gate|up's, 1 down's only, 0 neither (jobv_launch as before). The same
 // values (the yardstick through the prompt path is byte-identical at 0 and 2). A 38,844-token read on 2 x P100 at 150 W, three
 // interleaved rounds: 1,704 tok/s at 0, 1,815 at 2
+template <int TY>
 void q5k_v64_launch(const JobArgs& a, int njobs_cap, cudaStream_t s) {
-    static_assert(kJobV64Smem<13, 256> <= 48 * 1024 && PF_JOB <= 2 * k4TB, "p100 moe: Q5_K on the 64-row tiles");
-    k_job_v64<13, 256><<<dim3(unsigned((a.N + 63) / 64), njobs_cap), 256, kJobV64Smem<13, 256>, s>>>(a);
+    static_assert(kJobV64Smem<TY, 256> <= 48 * 1024 && PF_JOB <= 2 * k4TB, "p100 moe: Q5_K on the 64-row tiles");
+    k_job_v64<TY, 256><<<dim3(unsigned((a.N + 63) / 64), njobs_cap), 256, kJobV64Smem<TY, 256>, s>>>(a);
 }
 int q5k_v64_mode() {
     static const int m = [] {
@@ -632,11 +633,16 @@ void p100_moe_mode(const DW& A, size_t sa, const BigJob* jobs, const int* njobs,
         case T_Q4_K: P100_JOB(12); break;   // q4x_patch.py
 #if FNX_Q35
         case T_Q5_K:
-            if (mode > 0 && q5k_v64_mode() >= (A.n_in <= 640 ? 1 : 2)) q5k_v64_launch(a, njobs_cap, s);
+            if (mode > 0 && q5k_v64_mode() >= (A.n_in <= 640 ? 1 : 2)) q5k_v64_launch<13>(a, njobs_cap, s);
             else P100_JOB(13);
+            break;
+        case T_Q5_KH:
+            if (mode > 0 && q5k_v64_mode() >= (A.n_in <= 640 ? 1 : 2)) q5k_v64_launch<47>(a, njobs_cap, s);
+            else P100_JOB(47);
             break;
 #else
         case T_Q5_K: P100_JOB(13); break;
+        case T_Q5_KH: P100_JOB(47); break;
 #endif
         case T_Q6_KH: P100_JOB(46); break;   // Qwen4-35B (Q6_K half blocks)
         case T_Q5_1: P100_JOB(7); break;
