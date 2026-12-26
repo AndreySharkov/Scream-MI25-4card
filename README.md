@@ -24,6 +24,31 @@ the cards' 32 GB of VRAM, and the server speaks the OpenAI API.
 It is only built and tested for two MI25s (gfx900). For Tesla P100s and the other models, use
 [upstream](https://github.com/Megla123/Scream-P100); its README is kept here as [docs/README-P100.md](docs/README-P100.md).
 
+## 🧩 Four cards (this branch)
+
+This branch adds a **four-card** split (`-DFNX_NCARD=4`): the same model spread across 4× MI25, every weight stored
+once instead of twice. Measured on 4× gfx900, ROCm 7.2.4, Qwen4-35B-A3B UD-Q4_K_XL, 196,608-token context:
+
+- **92.6 tok/s** writing fresh prompts, **1,323 tok/s** reading a 38.8K-token prompt, **88.1 tok/s** writing after it
+- **6,996 MiB VRAM free per card**, load in 23.3 s, MTP draft (K=4)
+- outputs checked: 23×17=391, Tokyo, Rayleigh scattering, a 718-token explanation — correct (no full quality suite run)
+
+Why it needed code: a 4-way split cuts the 512-wide FF down-expert matrices into 128 columns per card, which does
+not fall on a Q5_K super-block (256 values), so layers 0-15's down experts fail to load:
+
+```
+card 2: blk.0.ffn_down_exps.weight: columns [256, 384) do not fall on its 256-value blocks
+```
+
+The fix repacks each Q5_K block into two 128-value half blocks (`T_Q5_KH`, type 47: `qs 64 | qh 16 | sc 4 |
+mn 4 | d 2 | dmin 2`, 92 B each — the same values, no re-quantisation, 184 B per 256 values instead of 272 as Q8_0)
+and reads them in the P100 expert kernels and the CPU reference decoder. The prompt ring also needed `peer_in[d]`
+relinked for every card (it fixed `prefill: ring error 2049`).
+
+Build: `MODEL=q35 STRATA=/path/to/strata-v0.2.9 bash hip-gfx900/build-gfx900-4card.sh` →
+`build-gfx900-q35-4card/strata-split-4` (`-DFNX_NCARD=4 -DFNX_RING_OWNX=0 -DFNX_PF_JOB=96`). Started from
+sinonsenpai's `gfx900-mi25` branch, commit `4dcd363`.
+
 ## 📊 Results
 
 Two MI25s (175 W and 150 W caps; the second card runs at 165 W since 10 Dec, +1-3 %), i7-6700K, 32 GB RAM, ROCm 7.2.4, Unsloth's UD-Q4_K_XL, 196,608-token context:
