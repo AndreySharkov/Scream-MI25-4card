@@ -27,7 +27,8 @@ It is only built and tested for two MI25s (gfx900). For Tesla P100s and the othe
 ## 🧩 Four cards (this branch)
 
 This branch adds a **four-card** split (`-DFNX_NCARD=4`): the same model spread across 4× MI25, every weight stored
-once instead of twice. Measured on 4× gfx900, ROCm 7.2.4, Qwen4-35B-A3B UD-Q4_K_XL, 196,608-token context:
+once instead of twice. Measured on this box: 4× gfx900 (MI25 16 GB), AMD Ryzen Threadripper 1920X, 32 GB RAM, two
+PSUs (one for the four cards, one for the board and CPU), ROCm 7.2.4, Qwen4-35B-A3B UD-Q4_K_XL, 196,608-token context:
 
 - **92.6 tok/s** writing fresh prompts, **1,323 tok/s** reading a 38.8K-token prompt, **88.1 tok/s** writing after it
 - **6,996 MiB VRAM free per card**, load in 23.3 s, MTP draft (K=4)
@@ -51,7 +52,8 @@ sinonsenpai's `gfx900-mi25` branch, commit `4dcd363`.
 
 ## 📊 Results
 
-Two MI25s (175 W and 150 W caps; the second card runs at 165 W since 10 Dec, +1-3 %), i7-6700K, 32 GB RAM, ROCm 7.2.4, Unsloth's UD-Q4_K_XL, 196,608-token context:
+Upstream's two-card numbers (sinonsenpai's PC: two MI25s, i7-6700K, 32 GB RAM, 175 W and 150 W caps; the second
+card runs at 165 W since 10 Dec, +1-3 %, ROCm 7.2.4, Unsloth's UD-Q4_K_XL, 196,608-token context):
 
 | | Scream MI25 | llama.cpp, same PC's CPU |
 |---|---:|---:|
