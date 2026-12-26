@@ -1017,7 +1017,7 @@ __global__ void __launch_bounds__(256) k_sel_recv(const unsigned long long* mb, 
         for (;;) {
             w = *(const volatile unsigned long long*) mrow;
             if ((unsigned) (w >> 32) == tag) break;
-            if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); break; }
+            if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); atomicOr(err, 32768u); break; }
         }
         __threadfence_system();
         sn = (int) (unsigned) w;

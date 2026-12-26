@@ -699,7 +699,7 @@ __global__ void __launch_bounds__(HD) k_att_merge(AttRing r, const float* qg, co
         for (;;) {
             w = *(const volatile unsigned long long*) p;
             if ((unsigned) (w >> 32) == tag) break;
-            if (clock64() - t0 > 4000000000LL) { atomicOr(r.err, 1u); break; }
+            if (clock64() - t0 > 4000000000LL) { atomicOr(r.err, 1u); atomicOr(r.err, 256u); break; }
         }
         return __uint_as_float((unsigned) w);
     };
@@ -754,7 +754,7 @@ __global__ void __launch_bounds__(HD) k_att_merge_a2a(AttRing r, const float* qg
         for (;;) {
             w = *(const volatile unsigned long long*) p;
             if ((unsigned) (w >> 32) == tag) break;
-            if (clock64() - t0 > 4000000000LL) { atomicOr(r.err, 1u); break; }
+            if (clock64() - t0 > 4000000000LL) { atomicOr(r.err, 1u); atomicOr(r.err, 512u); break; }
         }
         return __uint_as_float((unsigned) w);
     };
@@ -882,7 +882,7 @@ __device__ __forceinline__ float rtake1(const unsigned long long* p, unsigned ta
     for (;;) {
         w = *(const volatile unsigned long long*) p;
         if ((unsigned) (w >> 32) == tag) break;
-        if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); break; }
+        if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); atomicOr(err, 1024u); break; }
     }
     return __uint_as_float((unsigned) w);
 }
@@ -897,7 +897,7 @@ __device__ __forceinline__ float2 rtake(const unsigned long long* p, unsigned ta
     for (;;) {
         w = *(const volatile unsigned long long*) p;
         if ((unsigned) (w >> 32) == tag) break;
-        if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); break; }
+        if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); atomicOr(err, 2048u); break; }
     }
     const unsigned lo = (unsigned) w;
     return __half22float2(*reinterpret_cast<const __half2*>(&lo));
@@ -1033,7 +1033,7 @@ __global__ void k_ring_x1(Ring r, float* x, int T, const unsigned* tagp, int cal
                 asm volatile("ld.volatile.v2.u64 {%0, %1}, [%2];" : "=l"(w0), "=l"(w1) : "l"(rw) : "memory");
 #endif
                 if ((unsigned) (w0 >> 32) == tag && (unsigned) (w1 >> 32) == tag) break;
-                if (clock64() - t0 > 4000000000LL) { atomicOr(r.err, 1u); break; }
+                if (clock64() - t0 > 4000000000LL) { atomicOr(r.err, 1u); atomicOr(r.err, 4096u); break; }
             }
             s = add2(a, make_float2(__uint_as_float((unsigned) w0), __uint_as_float((unsigned) w1)));
         } else {        // the other card's chunk: send v as fp32 (one 16-byte word); add it to the other card's fp16 addend
@@ -1842,7 +1842,7 @@ __device__ __forceinline__ void rb_wait(const unsigned* flag, unsigned tag, unsi
     if (threadIdx.x == 0) {
         const long long t0 = clock64();
         while (*(const volatile unsigned*) flag != tag)
-            if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); break; }
+            if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); atomicOr(err, 8192u); break; }
         __threadfence_system();
     }
     __syncthreads();
@@ -2557,7 +2557,7 @@ __device__ __forceinline__ float2 lat_take(const unsigned long long* p, unsigned
     for (;;) {
         w = *(const volatile unsigned long long*) p;
         if ((unsigned) (w >> 32) == tag) break;
-        if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); break; }
+        if (clock64() - t0 > 4000000000LL) { atomicOr(err, 1u); atomicOr(err, 16384u); break; }
     }
     const unsigned lo = (unsigned) w;
     return __half22float2(*reinterpret_cast<const __half2*>(&lo));
