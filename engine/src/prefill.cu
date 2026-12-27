@@ -1716,20 +1716,25 @@ void Engine::d2_pf_finish() {
     d2.pf_from = -1;
     if (from < 0 || n <= 0) return;
     for (CardBuf* b : cb_) ckc(cudaSetDevice(b->dev), "set"), ckc(cudaStreamSynchronize(b->st), "dflash2: prompt sync");
-    // what a card did not sum itself comes from the other one
-    if (NCARD != 2) throw std::runtime_error("d2_pf_finish: two cards only");
+    // what a card did not sum itself comes from a card that did (each row's owner: the first card with it)
+    std::vector<int> owner((size_t) n, -1);
+    for (int c = 0; c < NCARD; ++c)
+        for (const auto& r : d2.pf_have[c])
+            for (int i = r.first; i < r.second; ++i)
+                if (owner[(size_t) i] < 0) owner[(size_t) i] = c;
     bool whole = true;
+    for (int i = 0; i < n; ++i)
+        if (owner[(size_t) i] < 0) { whole = false; break; }
     for (int c = 0; c < NCARD && whole; ++c) {
-        std::vector<char> have((size_t) n, 0), oth((size_t) n, 0);
+        std::vector<char> have((size_t) n, 0);
         for (const auto& r : d2.pf_have[c]) std::fill(have.begin() + r.first, have.begin() + r.second, 1);
-        for (const auto& r : d2.pf_have[1 - c]) std::fill(oth.begin() + r.first, oth.begin() + r.second, 1);
-        for (int i = 0; i < n && whole;) {
+        for (int i = 0; i < n;) {
             if (have[(size_t) i]) { ++i; continue; }
+            const int src = owner[(size_t) i];
             int e = i;
-            while (e < n && !have[(size_t) e] && oth[(size_t) e]) ++e;
-            if (e == i) { whole = false; break; }
-            ckc(cudaSetDevice(cb_[1 - c]->dev), "set");
-            ckc(cudaMemcpy(d2.h_pcx, d2.cards[(size_t) (1 - c)].pcx + (size_t) i * N, (size_t) (e - i) * N * 4, cudaMemcpyDeviceToHost), "dflash2: rows out");
+            while (e < n && !have[(size_t) e] && owner[(size_t) e] == src) ++e;
+            ckc(cudaSetDevice(cb_[src]->dev), "set");
+            ckc(cudaMemcpy(d2.h_pcx, d2.cards[(size_t) src].pcx + (size_t) i * N, (size_t) (e - i) * N * 4, cudaMemcpyDeviceToHost), "dflash2: rows out");
             ckc(cudaSetDevice(cb_[c]->dev), "set");
             ckc(cudaMemcpy(d2.cards[(size_t) c].pcx + (size_t) i * N, d2.h_pcx, (size_t) (e - i) * N * 4, cudaMemcpyHostToDevice), "dflash2: rows in");
             i = e;
